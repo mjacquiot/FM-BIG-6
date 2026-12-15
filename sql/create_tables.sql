@@ -15,7 +15,7 @@ CHECK (eggs_fusions >= 0 AND eggs_fusions <= 10000);
 
 ALTER TABLE public.fm_big6_players 
 ADD COLUMN IF NOT EXISTS mount_fusions INTEGER NOT NULL DEFAULT 0 
-CHECK (mount_fusions >= 0 AND mount_fusions <= 2000);
+CHECK (mount_fusions >= 0 AND mount_fusions <= 10000);
 
 -- Nouveaux drapeaux de souhaits d'ascension
 ALTER TABLE public.fm_big6_players 
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS public.fm_big6_players (
     mount_ascension INTEGER NOT NULL DEFAULT 0 CHECK (mount_ascension >= 0 AND mount_ascension <= 3),
     mount_ascension_level INTEGER NOT NULL DEFAULT 0 CHECK (mount_ascension_level >= 0 AND mount_ascension_level <= 150),
     mount_tech_level INTEGER NOT NULL DEFAULT 0 CHECK (mount_tech_level >= 0 AND mount_tech_level <= 5),
-    mount_fusions INTEGER NOT NULL DEFAULT 0 CHECK (mount_fusions >= 0 AND mount_fusions <= 2000),
+    mount_fusions INTEGER NOT NULL DEFAULT 0 CHECK (mount_fusions >= 0 AND mount_fusions <= 10000),
     
     -- Forge (Forge FM)
     forge_hammers INTEGER NOT NULL DEFAULT 0 CHECK (forge_hammers >= 0 AND forge_hammers <= 500000),

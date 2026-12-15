@@ -470,7 +470,7 @@ export function isRushAvailable(player) {
 /**
  * Compare deux joueurs selon les critères d'Ordre d'ascension :
  * 1) Joueurs encore éligibles (invocations ou fusions) d'abord, joueurs bloqués (Asc. 3 Niv. 150 sans fusions) en fin de liste
- * 2) Priorité 1 : avoir coché "Je veux faire mon ascension" ET ne pas être déjà en Asc. 3 Niv. 100+
+ * 2) Priorité 1 : avoir coché "Je veux faire mon ascension" ET ne pas être complètement bloqué (!isFullyBlocked)
  * 3) Priorité 2 : Points de Guerre prévisionnels DESC
  * 4) Départage : Ressources DESC, puis Technologie DESC
  */
@@ -483,11 +483,9 @@ function compareOrdreAscension(a, b, category) {
     return blockedA ? 1 : -1;
   }
 
-  // Priorité 1 : Coche "Je veux faire mon ascension" (valable uniquement si le joueur peut encore passer une ascension)
-  const postA = a.isPostAscension !== undefined ? a.isPostAscension : isPlayerPostAscension(a, category);
-  const postB = b.isPostAscension !== undefined ? b.isPostAscension : isPlayerPostAscension(b, category);
-  const wantA = !postA && wantsAscensionForCategory(a, category);
-  const wantB = !postB && wantsAscensionForCategory(b, category);
+  // Priorité 1 : Coche "Je veux faire mon ascension" (valable pour tout joueur non complètement bloqué)
+  const wantA = !blockedA && wantsAscensionForCategory(a, category);
+  const wantB = !blockedB && wantsAscensionForCategory(b, category);
   if (wantA !== wantB) {
     return wantB ? 1 : -1;
   }
@@ -665,8 +663,8 @@ export function getGeneralRawRanking(players, limit = 50) {
 
 /**
  * Construit la structure de l'Ordre d'Ascension avec :
- * - Les Élus (en jaune doré) : joueurs pouvant encore passer une ascension (< Asc. 3 Niv. 100) ayant coché "Je veux faire mon ascension"
- * - La suite du classement (non doré) : joueurs n'ayant pas coché l'ascension + joueurs Asc. 3 Niv. 100-149 (late game) + joueurs Asc. 3 Niv. 150 ayant des fusions disponibles
+ * - Les Élus (en jaune doré) : joueurs encore éligibles (!isFullyBlocked, incluant Asc. 3 Niv. 100-149 et Niv. 150 avec fusions) ayant coché "Je veux faire mon ascension"
+ * - La suite du classement (non doré) : joueurs encore éligibles n'ayant pas coché "Je veux faire mon ascension"
  * - Les joueurs complètement bloqués (Ascension 3 Niv. 150 sans fusions) en toute fin de liste
  */
 export function getOrdreAscensionWithElus(players, category) {
@@ -707,11 +705,11 @@ export function getOrdreAscensionWithElus(players, category) {
   });
 
   // 2. Séparer en 3 groupes :
-  // Groupe 1 : Peut encore faire une ascension (!isPostAscension) ET a coché "Je veux faire mon ascension" (Les Élus)
-  // Groupe 2 : Non bloqués (!isFullyBlocked) ET (n'a PAS coché l'ascension OU est déjà en Asc. 3 Niv. 100+)
+  // Groupe 1 : Encore éligibles (!isFullyBlocked, y compris Asc. 3 Niv. 100-149 ou Niv. 150 avec fusions) ET ayant coché "Je veux faire mon ascension" (Les Élus)
+  // Groupe 2 : Encore éligibles (!isFullyBlocked) ET n'ayant PAS coché l'ascension
   // Groupe 3 : Joueurs complètement bloqués (Ascension 3, Niveau 150, 0 fusion)
-  const elusRaw = enriched.filter(p => !p.isPostAscension && p.wantsAscension);
-  const suiteRaw = enriched.filter(p => !p.isFullyBlocked && (!p.wantsAscension || p.isPostAscension));
+  const elusRaw = enriched.filter(p => !p.isFullyBlocked && p.wantsAscension);
+  const suiteRaw = enriched.filter(p => !p.isFullyBlocked && !p.wantsAscension);
   const maxedRaw = enriched.filter(p => p.isFullyBlocked);
 
   // Trier les Élus par Points de Guerre DESC (avec départages ressources/tech)

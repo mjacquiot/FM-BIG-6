@@ -23,14 +23,14 @@ ALTER TABLE public.fm_big6_players
 ADD COLUMN IF NOT EXISTS eggs_fusions INTEGER NOT NULL DEFAULT 0 
 CHECK (eggs_fusions >= 0 AND eggs_fusions <= 10000);
 
--- Ajout des fusions disponibles tout de suite pour les Montures (0 à 2 000)
+-- Ajout des fusions disponibles tout de suite pour les Montures (0 à 10 000)
 ALTER TABLE public.fm_big6_players 
 ADD COLUMN IF NOT EXISTS mount_fusions INTEGER NOT NULL DEFAULT 0 
-CHECK (mount_fusions >= 0 AND mount_fusions <= 2000);
+CHECK (mount_fusions >= 0 AND mount_fusions <= 10000);
 ```
 
-### Option B : Mise à jour Niveau 150 (Ascension 3)
-Si votre table existe déjà, exécutez également [`sql/update_level_150.sql`](./sql/update_level_150.sql) dans **SQL Editor** pour relever les contraintes de niveau à `150` et les plafonds de ressources (`2M` tickets, `1.5M` œufs, `1M` clés).
+### Option B : Mise à jour Niveau 150 (Ascension 3) & Plafond Fusions Monture
+Si votre table existe déjà, exécutez également [`sql/update_level_150.sql`](./sql/update_level_150.sql) dans **SQL Editor** pour relever les contraintes de niveau à `150` et les plafonds de ressources (`2M` tickets, `1.5M` œufs, `1M` clés), ainsi que [`sql/update_mount_fusions_10000.sql`](./sql/update_mount_fusions_10000.sql) pour relever le plafond de `mount_fusions` à `10 000`.
 
 ### Option C : Si vous partez de zéro (Nouvelle base)
 Exécutez le script complet disponible dans [`sql/create_tables.sql`](./sql/create_tables.sql).
@@ -107,7 +107,7 @@ L'onglet **Résultats** propose 4 vues dynamiques :
     - ⚡ **Rush** (01h00 - 02h00)
 - **Étape 2 (Compétences)** : Tickets (0 à 2M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5).
 - **Étape 3 (Œufs)** : Œufs (0 à 1.5M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
-- **Étape 4 (Montures)** : Clés (0 à 1M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 2k).
+- **Étape 4 (Montures)** : Clés (0 à 1M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
 - **Étape 4 (Forge)** : Marteaux (0 à 500k), Ascension (0 à 3), Niveau (0 à 35).
 
 ---
