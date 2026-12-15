@@ -14,7 +14,7 @@ Votre base de données Supabase existante est prête. Aucune table ni donnée ex
 3. Collez et exécutez la commande suivante :
 
 ```sql
--- Ajout des créneaux horaires souhaités (matin, midi, soir, rush)
+-- Ajout des attributs souples (rush nocturne, souhaits d'ascension, fioles en repli)
 ALTER TABLE public.fm_big6_players 
 ADD COLUMN IF NOT EXISTS available_slots TEXT[] DEFAULT '{}';
 
@@ -34,11 +34,11 @@ Si votre table existe déjà, exécutez le script unifié [`sql/audit_improvemen
 Pour une installation ou mise à niveau partielle, [`sql/update_level_150.sql`](./sql/update_level_150.sql) et [`sql/update_mount_fusions_10000.sql`](./sql/update_mount_fusions_10000.sql) restent disponibles séparément.
 
 ### Option C : Si vous partez de zéro (Nouvelle base)
-Exécutez le script complet disponible dans [`sql/create_tables.sql`](./sql/create_tables.sql).
+Exécutez le script complet disponible dans [`sql/create_tables.sql`](./sql/create_tables.sql), puis [`sql/sondages_votes.sql`](./sql/sondages_votes.sql) si vous utilisez le module Sondages & Votes.
 
-### Compte Administrateur (`admin@admin.fr`)
+### Compte Administrateur
 1. Dans le menu de gauche Supabase, cliquez sur **Authentication** > **Users** > **Add user** > **Create user**.
-2. Renseignez `admin@admin.fr`, votre mot de passe, et cochez **Auto Confirm User?**.
+2. Créez votre compte administrateur (`admin@admin.fr` ou tout compte muni de `app_metadata: {"role": "admin"}`), votre mot de passe, et cochez **Auto Confirm User?**.
 
 ---
 
@@ -106,38 +106,54 @@ L'onglet **Résultats** propose 4 vues dynamiques :
 
 ---
 
-## 🔒 6. Portail Administrateur Sécurisé
+## 🔒 6. Portail Administrateur & Module Sondages
 
 - Bouton secret en forme de cadenas tout en bas à droite de l'écran.
-- Connexion via Supabase Auth (`admin@admin.fr`).
-- Permet la suppression définitive de joueurs (démission, fausse manipulation) avec confirmation.
-- La session est isolée en `sessionStorage` pour qu'aucun utilisateur lambda ne soit connecté en administrateur par défaut.
+- Connexion via Supabase Auth (`app_metadata.role = 'admin'` ou compte admin historique), isolée en `sessionStorage`.
+- **Modération des joueurs** : édition complète d'un profil sur les 6 étapes, validation rapide d'ascension effectuée (dans *Ordre d'Ascension*) et suppression définitive avec modale de confirmation.
+- **Sondages & Votes de popularité** : activation/désactivation globale, création/clôture/réinitialisation de sondages (`Dirigeant` / `R5`, jusqu'à 5 votes par joueur), audit détaillé des bulletins (détection de noms non inscrits ou auto-votes) et validation serveur via trigger PostgreSQL (`validate_fm_big6_vote`).
 
 ---
 
-## 🌐 7. Déploiement sur GitHub Pages
+## 🌐 7. Déploiement, Discord Activity & Tests
 
-1. Créez un dépôt GitHub et poussez tous les fichiers à la racine.
-2. Allez dans **Settings** > **Pages** de votre dépôt.
-3. Dans **Build and deployment**, sélectionnez **Deploy from a branch**, branche `main`, dossier `/(root)`.
-4. Cliquez sur **Save**. L'application est en ligne !
+- **100 % autonome (Web & Discord Activity)** : Tailwind compilé, Lucide, Supabase, Confetti et SDK Discord embarqués localement (zéro CDN externe, modales de confirmation compatibles iframe Discord).
+- **Déploiement GitHub Pages** :
+  1. Poussez tous les fichiers à la racine de la branche `main`.
+  2. Dans **Settings** > **Pages**, sélectionnez **Deploy from a branch**, branche `main`, dossier `/(root)`, puis **Save**.
+- **Commandes de développement (optionnelles)** :
+  - Tests unitaires du moteur de classement : `node --test tests/rankingEngine.test.mjs`
+  - Recompilation CSS Tailwind : `npx tailwindcss@3.4.19 -i ./src_input.css -o ./tailwind.min.css --minify`
 
 ---
 
 ## 📂 8. Arborescence du Projet
 
 ```
-FAS/
-├── index.html                 # Application SPA complète responsive
-├── style.css                  # Thème dark gaming, cartes des 4 Élus, badges
-├── app.js                     # Logique applicative, formulaires et affichage
-├── supabaseClient.js          # Client Supabase v2 (Auth, CRUD, RLS)
-├── rankingEngine.js           # Moteur de simulation réelle, points de guerre et 4 élus
+FM BIG 6/
+├── index.html                           # Application SPA complète responsive
+├── style.css                            # Thème dark gaming, cartes des Élus, badges
+├── src_input.css                        # Entrée Tailwind CSS
+├── tailwind.config.js                   # Configuration Tailwind CSS
+├── tailwind.min.css                     # Bundle Tailwind compilé localement
+├── app.js                               # Logique applicative, formulaires, sondages et admin
+├── supabaseClient.js                    # Client Supabase v2 (Auth, CRUD, sondages)
+├── rankingEngine.js                     # Moteur de simulation réelle, Points de Guerre et Élus
+├── discordActivity.js                   # Intégration Discord Activity (proxy & SDK)
+├── supabase.min.js / lucide.min.js      # Dépendances JS locales
+├── confetti.browser.min.js / embedded-app-sdk.js
 ├── sql/
-│   └── create_tables.sql      # Script SQL complet et non destructif pour Supabase
-├── README.md                  # Documentation complète
-├── Forge FM.png               # Icône Marteaux de forge
-├── Monture FM.png             # Icône Clés de monture
-├── Tickets FM.png             # Icône Tickets de compétences
-└── oeufs FM.png               # Icône Œufs de compagnon
+│   ├── create_tables.sql                # Schéma complet table joueurs & politiques RLS
+│   ├── sondages_votes.sql               # Tables settings/polls/votes & trigger de validation
+│   ├── audit_improvements.sql           # Migration unifiée idempotente (colonnes, backfill, plafonds, trigger)
+│   ├── update_level_150.sql             # Migration paliers 101-150 (Ascension 3)
+│   └── update_mount_fusions_10000.sql   # Migration plafond fusions monture à 10 000
+├── tests/
+│   └── rankingEngine.test.mjs           # Suite de tests unitaires (node --test)
+├── README.md                            # Documentation complète
+├── Fioles.png                           # Icône Fioles de clan
+├── Forge FM.png                         # Icône Marteaux de forge
+├── Monture FM.png                       # Icône Clés de monture
+├── Tickets FM.png                       # Icône Tickets de compétences
+└── oeufs FM.png                         # Icône Œufs de compagnon
 ```
