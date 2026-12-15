@@ -29,8 +29,9 @@ ADD COLUMN IF NOT EXISTS mount_fusions INTEGER NOT NULL DEFAULT 0
 CHECK (mount_fusions >= 0 AND mount_fusions <= 10000);
 ```
 
-### Option B : Mise à jour Niveau 150 (Ascension 3) & Plafond Fusions Monture
-Si votre table existe déjà, exécutez également [`sql/update_level_150.sql`](./sql/update_level_150.sql) dans **SQL Editor** pour relever les contraintes de niveau à `150` et les plafonds de ressources (`2M` tickets, `1.5M` œufs, `1M` clés), ainsi que [`sql/update_mount_fusions_10000.sql`](./sql/update_mount_fusions_10000.sql) pour relever le plafond de `mount_fusions` à `10 000`.
+### Option B : Mise à jour Audit, Niveau 150 & Plafond Fusions Monture (Recommandée)
+Si votre table existe déjà, exécutez le script unifié [`sql/audit_improvements.sql`](./sql/audit_improvements.sql) dans **SQL Editor** (strictement limité aux tables `fm_big6_*`, 100 % idempotent) : il ajoute les colonnes `want_*_ascension` et `clan_vials` avec backfill depuis `available_slots`, relève le plafond `mount_fusions` à `10 000`, et ajoute un trigger serveur de validation des votes sur `fm_big6_votes`.
+Pour une installation ou mise à niveau partielle, [`sql/update_level_150.sql`](./sql/update_level_150.sql) et [`sql/update_mount_fusions_10000.sql`](./sql/update_mount_fusions_10000.sql) restent disponibles séparément.
 
 ### Option C : Si vous partez de zéro (Nouvelle base)
 Exécutez le script complet disponible dans [`sql/create_tables.sql`](./sql/create_tables.sql).
@@ -87,28 +88,21 @@ L'onglet **Résultats** propose 4 vues dynamiques :
    - Affiche l'Ascension Finale simulée, le niveau atteint, les niveaux franchis et les ressources résiduelles.
 4. **🚀 Ordre d'Ascension (Rush)** :
    - Disponible pour **Compétences**, **Œufs** et **Montures**.
-   - **Simulation limitée à 1 seule ascension** : Contrairement au classement réel où plusieurs ascensions peuvent s'enchaîner, la simulation du rush s'arrête à 1 seul passage d'ascension maximum (`initialAscension + 1, Niv. 100`).
-   - **Plafond maximal du jeu** : L'Ascension 4 n'existe pas ; le palier maximal est fixé à **Ascension 3, Niveau 150** (pour Compétences, Œufs et Montures).
-   - **Joueurs en Ascension 3 (Niv. 100–149) & Fusions** : Ils ne peuvent plus passer d'ascension (pas dans le groupe *Les Élus*), mais restent pleinement éligibles dans la *Suite* pour dépenser leurs invocations (101–150) et leurs fusions. Seuls les joueurs à **Asc. 3 Niv. 150** sans fusions sont relégués en fin de tableau (`🔒 Niveau Max (150)`).
-   - **Les 4 Élus du Rush** : Sélectionne 1 Élu pour chaque créneau horaire (**Matin 2h-9h**, **Midi 9h-15h**, **Soir 15h-01h**, **Rush 01h-02h**) parmi les joueurs non-maxés ayant le plus de ressources.
-   - **Suite du classement (5ème au 50ème)** : Joueurs restants classés par ressources décroissantes avec macarons de passage (**Priorité 1**, **Priorité 2**, etc.).
-   - Affichage en direct des **Points de Guerre** calculés sur les niveaux franchis.
+   - **Seuil Rush 30/100** : Chaque nouvelle ascension entamée exige d'atteindre au minimum le niveau `30/100`. En Ascension 3 (`100–149`), la progression continue librement jusqu'au palier maximal **Ascension 3, Niveau 150**.
+   - **Les Élus (en jaune doré)** : Tous les joueurs encore éligibles (y compris en **Asc. 3 Niv. 100–149** ou **Niv. 150 avec fusions**) ayant coché *« Je veux faire mon ascension »*, classés par **Points de Guerre prévisionnels** décroissants.
+   - **Suite du classement** : Joueurs encore éligibles n'ayant pas coché le souhait d'ascension, suivis en toute fin de tableau par les joueurs complètement bloqués (`Asc. 3 Niv. 150` avec `0` fusion).
+   - Le badge **⚡ Rush 01h-02h** indique la disponibilité au rush nocturne.
 
 ---
 
 ## 📱 5. Formulaire d'Inscription (Wizard Mobile)
 
-- **Étape 0 (Identité & Disponibilités)** :
-  - Saisie du pseudo (détection et pré-remplissage automatique des données existantes).
-  - Choix multiple des créneaux de connexion habituelles et souhaitées :
-    - 🌅 **Matin** (2h - 9h)
-    - ☀️ **Midi** (9h - 15h00)
-    - 🌙 **Soir** (15h00 - 01h00)
-    - ⚡ **Rush** (01h00 - 02h00)
-- **Étape 2 (Compétences)** : Tickets (0 à 2M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5).
-- **Étape 3 (Œufs)** : Œufs (0 à 1.5M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
-- **Étape 4 (Montures)** : Clés (0 à 1M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
-- **Étape 4 (Forge)** : Marteaux (0 à 500k), Ascension (0 à 3), Niveau (0 à 35).
+- **Étape 1 (Identité)** : Saisie du pseudo (détection et pré-remplissage automatique des données existantes + alerte sur doublon d'espaces).
+- **Étape 2 (Disponibilité & Ascension)** : Disponibilité au rush nocturne (`01h00 - 02h00`), souhaits d'ascension (Compétences, Œufs, Monture) et **Fioles de clan** (`0` à `10 000`, informatif).
+- **Étape 3 (Compétences)** : Tickets (0 à 2M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5).
+- **Étape 4 (Œufs)** : Œufs (0 à 1.5M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
+- **Étape 5 (Montures)** : Clés (0 à 1M), Ascension (0 à 3), Niveau (0 à 100, ou 0 à 150 en Asc. 3), Tech (0 à 5) + **Fusions disponibles tout de suite** (0 à 10k).
+- **Étape 6 (Forge)** : Marteaux (0 à 500k), Ascension (0 à 3), Niveau (0 à 35).
 
 ---
 

@@ -69,8 +69,11 @@ CREATE TABLE IF NOT EXISTS public.fm_big6_players (
     forge_ascension_level INTEGER NOT NULL DEFAULT 0 CHECK (forge_ascension_level >= 0 AND forge_ascension_level <= 35),
     forge_tech_level INTEGER NOT NULL DEFAULT 0 CHECK (forge_tech_level >= 0 AND forge_tech_level <= 5),
     
-    -- Fioles de Clan (Informatif clan)
+    -- Fioles de Clan (Informatif clan) & souhaits d'ascension
     clan_vials INTEGER NOT NULL DEFAULT 0 CHECK (clan_vials >= 0 AND clan_vials <= 10000),
+    want_skills_ascension BOOLEAN NOT NULL DEFAULT false,
+    want_eggs_ascension BOOLEAN NOT NULL DEFAULT false,
+    want_mount_ascension BOOLEAN NOT NULL DEFAULT false,
 
     -- Dates de suivi
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -113,13 +116,16 @@ CREATE POLICY "fm_big6_update_all"
     USING (true)
     WITH CHECK (true);
 
--- Suppression réservée EXCLUSIVEMENT au compte administrateur (admin@admin.fr)
+-- Suppression réservée EXCLUSIVEMENT au compte administrateur
 DROP POLICY IF EXISTS "fm_big6_delete_admin" ON public.fm_big6_players;
 CREATE POLICY "fm_big6_delete_admin"
     ON public.fm_big6_players
     FOR DELETE
     TO authenticated
-    USING ((auth.jwt() ->> 'email') = 'admin@admin.fr');
+    USING (
+        (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin'
+        OR (auth.jwt() ->> 'email') = 'admin@admin.fr'
+    );
 
 -- ------------------------------------------------------------------------------
 -- D. DÉCLENCHEUR POUR METTRE À JOUR 'updated_at'

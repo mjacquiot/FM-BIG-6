@@ -20,8 +20,8 @@ CREATE POLICY "fm_big6_settings_select" ON public.fm_big6_settings FOR SELECT US
 
 DROP POLICY IF EXISTS "fm_big6_settings_admin" ON public.fm_big6_settings;
 CREATE POLICY "fm_big6_settings_admin" ON public.fm_big6_settings FOR ALL TO authenticated
-    USING ((auth.jwt() ->> 'email') = 'admin@admin.fr')
-    WITH CHECK ((auth.jwt() ->> 'email') = 'admin@admin.fr');
+    USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr')
+    WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr');
 
 INSERT INTO public.fm_big6_settings (key, value)
 VALUES ('votes_module', '{"enabled": false, "show_results": true}'::jsonb)
@@ -58,16 +58,16 @@ CREATE POLICY "fm_big6_polls_select_all" ON public.fm_big6_polls FOR SELECT USIN
 
 DROP POLICY IF EXISTS "fm_big6_polls_admin_insert" ON public.fm_big6_polls;
 CREATE POLICY "fm_big6_polls_admin_insert" ON public.fm_big6_polls FOR INSERT TO authenticated
-    WITH CHECK ((auth.jwt() ->> 'email') = 'admin@admin.fr');
+    WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr');
 
 DROP POLICY IF EXISTS "fm_big6_polls_admin_update" ON public.fm_big6_polls;
 CREATE POLICY "fm_big6_polls_admin_update" ON public.fm_big6_polls FOR UPDATE TO authenticated
-    USING ((auth.jwt() ->> 'email') = 'admin@admin.fr')
-    WITH CHECK ((auth.jwt() ->> 'email') = 'admin@admin.fr');
+    USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr')
+    WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr');
 
 DROP POLICY IF EXISTS "fm_big6_polls_admin_delete" ON public.fm_big6_polls;
 CREATE POLICY "fm_big6_polls_admin_delete" ON public.fm_big6_polls FOR DELETE TO authenticated
-    USING ((auth.jwt() ->> 'email') = 'admin@admin.fr');
+    USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' OR (auth.jwt() ->> 'email') = 'admin@admin.fr');
 
 
 -- ------------------------------------------------------------------------------
@@ -113,6 +113,69 @@ CREATE POLICY "fm_big6_votes_update_all" ON public.fm_big6_votes FOR UPDATE USIN
 DROP POLICY IF EXISTS "fm_big6_votes_delete_all" ON public.fm_big6_votes;
 CREATE POLICY "fm_big6_votes_delete_all" ON public.fm_big6_votes FOR DELETE USING (true);
 
+
+-- Validation stricte du rôle et des règles de vote côté serveur
+ALTER TABLE public.fm_big6_votes DROP CONSTRAINT IF EXISTS fm_big6_votes_role_check;
+ALTER TABLE public.fm_big6_votes
+    ADD CONSTRAINT fm_big6_votes_role_check
+    CHECK (vote_role IN ('Dirigeant', 'R5'));
+
+CREATE OR REPLACE FUNCTION public.validate_fm_big6_vote()
+RETURNS TRIGGER AS $$
+DECLARE
+    poll_rec RECORD;
+    existing_count INTEGER;
+BEGIN
+    NEW.voter_pseudo := TRIM(COALESCE(NEW.voter_pseudo, ''));
+    NEW.voter_pseudo_normalized := LOWER(NEW.voter_pseudo);
+    NEW.candidate_pseudo := TRIM(COALESCE(NEW.candidate_pseudo, ''));
+
+    IF NEW.voter_pseudo = '' OR NEW.candidate_pseudo = '' THEN
+        RAISE EXCEPTION 'Les pseudos votant et candidat sont obligatoires';
+    END IF;
+
+    SELECT id, is_active, allow_self_vote, max_votes
+    INTO poll_rec
+    FROM public.fm_big6_polls
+    WHERE id = NEW.poll_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Sondage introuvable';
+    END IF;
+
+    IF NOT poll_rec.is_active THEN
+        RAISE EXCEPTION 'Ce sondage est clôturé';
+    END IF;
+
+    IF NOT poll_rec.allow_self_vote AND NEW.voter_pseudo_normalized = LOWER(NEW.candidate_pseudo) THEN
+        RAISE EXCEPTION 'Le vote pour soi-même n''est pas autorisé dans ce sondage';
+    END IF;
+
+    IF TG_OP = 'INSERT'
+       OR NEW.voter_pseudo_normalized <> OLD.voter_pseudo_normalized
+       OR NEW.poll_id <> OLD.poll_id THEN
+        SELECT COUNT(*)
+        INTO existing_count
+        FROM public.fm_big6_votes
+        WHERE poll_id = NEW.poll_id
+          AND voter_pseudo_normalized = NEW.voter_pseudo_normalized
+          AND candidate_pseudo <> NEW.candidate_pseudo
+          AND (NEW.id IS NULL OR id <> NEW.id);
+
+        IF existing_count >= COALESCE(poll_rec.max_votes, 5) THEN
+            RAISE EXCEPTION 'Quota maximum de % votes atteint pour ce sondage', COALESCE(poll_rec.max_votes, 5);
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS tr_fm_big6_votes_validate ON public.fm_big6_votes;
+CREATE TRIGGER tr_fm_big6_votes_validate
+    BEFORE INSERT OR UPDATE ON public.fm_big6_votes
+    FOR EACH ROW
+    EXECUTE FUNCTION public.validate_fm_big6_vote();
 
 -- ------------------------------------------------------------------------------
 -- 4. DÉCLENCHEURS DE MISE À JOUR DE 'updated_at'

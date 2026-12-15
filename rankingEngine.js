@@ -317,6 +317,22 @@ export function calculateWarPoints(category, levelsGained, fusions = 0, invocati
 }
 
 /**
+ * Retourne la simulation pré-calculée pour un joueur et une catégorie, ou la calcule à la volée.
+ */
+function getOrComputeSimulation(player, category) {
+  if (player.simulations?.[category]) {
+    return player.simulations[category];
+  }
+  return simulateRealProgression(
+    category,
+    category === 'skills' ? player.skills_ascension : category === 'eggs' ? player.eggs_ascension : category === 'mount' ? player.mount_ascension : player.forge_ascension,
+    category === 'skills' ? player.skills_ascension_level : category === 'eggs' ? player.eggs_ascension_level : category === 'mount' ? player.mount_ascension_level : player.forge_ascension_level,
+    category === 'skills' ? player.skills_tech_level : category === 'eggs' ? player.eggs_tech_level : category === 'mount' ? player.mount_tech_level : (player.forge_tech_level || 0),
+    category === 'skills' ? player.skills_tickets : category === 'eggs' ? player.eggs_count : category === 'mount' ? player.mount_keys : player.forge_hammers
+  );
+}
+
+/**
  * Compare deux joueurs selon les critères d'Avancement Réel (Dépense simulée des ressources)
  */
 function compareAvancementReel(a, b, category) {
@@ -324,21 +340,8 @@ function compareAvancementReel(a, b, category) {
     return compareAvancementBrut(a, b, 'forge');
   }
 
-  const simA = a.simulations?.[category] || simulateRealProgression(
-    category,
-    category === 'skills' ? a.skills_ascension : category === 'eggs' ? a.eggs_ascension : a.mount_ascension,
-    category === 'skills' ? a.skills_ascension_level : category === 'eggs' ? a.eggs_ascension_level : a.mount_ascension_level,
-    category === 'skills' ? a.skills_tech_level : category === 'eggs' ? a.eggs_tech_level : a.mount_tech_level,
-    category === 'skills' ? a.skills_tickets : category === 'eggs' ? a.eggs_count : a.mount_keys
-  );
-
-  const simB = b.simulations?.[category] || simulateRealProgression(
-    category,
-    category === 'skills' ? b.skills_ascension : category === 'eggs' ? b.eggs_ascension : b.mount_ascension,
-    category === 'skills' ? b.skills_ascension_level : category === 'eggs' ? b.eggs_ascension_level : b.mount_ascension_level,
-    category === 'skills' ? b.skills_tech_level : category === 'eggs' ? b.eggs_tech_level : b.mount_tech_level,
-    category === 'skills' ? b.skills_tickets : category === 'eggs' ? b.eggs_count : b.mount_keys
-  );
+  const simA = getOrComputeSimulation(a, category);
+  const simB = getOrComputeSimulation(b, category);
 
   // 1) Ascension simulée DESC
   if (simB.finalAscension !== simA.finalAscension) return simB.finalAscension - simA.finalAscension;
@@ -527,21 +530,25 @@ function compareOrdreAscension(a, b, category) {
  */
 export function getAvancementRanking(players, category, isReal = true, limit = 50) {
   const comparator = isReal ? compareAvancementReel : compareAvancementBrut;
-  const sorted = [...players].sort((a, b) => comparator(a, b, category));
 
-  return sorted.slice(0, limit).map((p, index) => {
-    const sim = simulateRealProgression(
-      category,
-      category === 'skills' ? p.skills_ascension : category === 'eggs' ? p.eggs_ascension : category === 'mount' ? p.mount_ascension : p.forge_ascension,
-      category === 'skills' ? p.skills_ascension_level : category === 'eggs' ? p.eggs_ascension_level : category === 'mount' ? p.mount_ascension_level : p.forge_ascension_level,
-      category === 'skills' ? p.skills_tech_level : category === 'eggs' ? p.eggs_tech_level : category === 'mount' ? p.mount_tech_level : (p.forge_tech_level || 0),
-      category === 'skills' ? p.skills_tickets : category === 'eggs' ? p.eggs_count : category === 'mount' ? p.mount_keys : p.forge_hammers
-    );
+  // Pré-calcul O(N) des simulations pour éviter de les recalculer à chaque comparaison du tri
+  const simByPlayer = new WeakMap();
+  const listToSort = players.map(p => {
+    const sim = getOrComputeSimulation(p, category);
+    simByPlayer.set(p, sim);
+    return isReal && category !== 'forge'
+      ? { player: p, simulations: { [category]: sim }, ...p }
+      : { player: p, ...p };
+  });
 
+  listToSort.sort((a, b) => comparator(a, b, category));
+
+  return listToSort.slice(0, limit).map((item, index) => {
+    const orig = item.player;
     return {
-      ...p,
+      ...orig,
       rank: index + 1,
-      sim
+      sim: simByPlayer.get(orig)
     };
   });
 }
@@ -552,10 +559,21 @@ export function getAvancementRanking(players, category, isReal = true, limit = 5
 export function getGeneralRealRanking(players, limit = 50) {
   if (!players || players.length === 0) return [];
 
-  const fullSkills = [...players].sort((a, b) => compareAvancementReel(a, b, 'skills'));
-  const fullEggs = [...players].sort((a, b) => compareAvancementReel(a, b, 'eggs'));
-  const fullMount = [...players].sort((a, b) => compareAvancementReel(a, b, 'mount'));
-  const fullForge = [...players].sort((a, b) => compareAvancementReel(a, b, 'forge'));
+  // Pré-calcul O(N) des simulations des 3 catégories simulées
+  const enrichedPlayers = players.map(p => ({
+    ...p,
+    __orig: p,
+    simulations: {
+      skills: getOrComputeSimulation(p, 'skills'),
+      eggs: getOrComputeSimulation(p, 'eggs'),
+      mount: getOrComputeSimulation(p, 'mount')
+    }
+  }));
+
+  const fullSkills = [...enrichedPlayers].sort((a, b) => compareAvancementReel(a, b, 'skills'));
+  const fullEggs = [...enrichedPlayers].sort((a, b) => compareAvancementReel(a, b, 'eggs'));
+  const fullMount = [...enrichedPlayers].sort((a, b) => compareAvancementReel(a, b, 'mount'));
+  const fullForge = [...enrichedPlayers].sort((a, b) => compareAvancementReel(a, b, 'forge'));
 
   const skillsRankMap = new Map();
   fullSkills.forEach((p, idx) => skillsRankMap.set(p.id, idx + 1));
@@ -569,17 +587,14 @@ export function getGeneralRealRanking(players, limit = 50) {
   const forgeRankMap = new Map();
   fullForge.forEach((p, idx) => forgeRankMap.set(p.id, idx + 1));
 
-  const generalList = players.map(p => {
+  const generalList = enrichedPlayers.map(ep => {
+    const p = ep.__orig;
     const rSkills = skillsRankMap.get(p.id) || players.length;
     const rEggs = eggsRankMap.get(p.id) || players.length;
     const rMount = mountRankMap.get(p.id) || players.length;
     const rForge = forgeRankMap.get(p.id) || players.length;
     const totalScore = rSkills + rEggs + rMount + rForge;
     const bestRank = Math.min(rSkills, rEggs, rMount, rForge);
-
-    const simSkills = simulateRealProgression('skills', p.skills_ascension, p.skills_ascension_level, p.skills_tech_level, p.skills_tickets);
-    const simEggs = simulateRealProgression('eggs', p.eggs_ascension, p.eggs_ascension_level, p.eggs_tech_level, p.eggs_count);
-    const simMount = simulateRealProgression('mount', p.mount_ascension, p.mount_ascension_level, p.mount_tech_level, p.mount_keys);
 
     return {
       ...p,
@@ -589,9 +604,9 @@ export function getGeneralRealRanking(players, limit = 50) {
       rankForge: rForge,
       totalScore,
       bestRank,
-      simSkills,
-      simEggs,
-      simMount
+      simSkills: ep.simulations.skills,
+      simEggs: ep.simulations.eggs,
+      simMount: ep.simulations.mount
     };
   });
 

@@ -37,21 +37,26 @@ if (!supabase) {
   console.error("Le SDK Supabase n'a pas pu être initialisé.");
 }
 
+let supportsExtendedPlayerColumns = true;
+
 function normalizePlayer(p) {
   if (!p) return p;
-  let clanVials = p.clan_vials;
-  if (clanVials === undefined || clanVials === null) {
-    if (Array.isArray(p.available_slots)) {
-      const match = p.available_slots.find(s => typeof s === 'string' && s.startsWith('fioles:'));
-      if (match) {
-        clanVials = parseInt(match.split(':')[1], 10) || 0;
-      }
+  let clanVials = Number(p.clan_vials) || 0;
+  if (clanVials <= 0 && Array.isArray(p.available_slots)) {
+    const match = p.available_slots.find(s => typeof s === 'string' && s.startsWith('fioles:'));
+    if (match) {
+      clanVials = parseInt(match.split(':')[1], 10) || 0;
     }
   }
   return {
     ...p,
-    clan_vials: Number(clanVials) || 0
+    clan_vials: clanVials
   };
+}
+
+export function isAdminUser(user) {
+  if (!user) return false;
+  return user.app_metadata?.role === 'admin' || user.email === 'admin@admin.fr';
 }
 
 function withTimeout(promise, ms = 7000, errorMsg = "Délai de connexion dépassé (7s)") {
@@ -150,25 +155,37 @@ export async function upsertPlayer(playerData) {
   };
 
   let response;
-  try {
-    if (targetId) {
-      response = await supabase
-        .from("fm_big6_players")
-        .update(extendedPayload)
-        .eq("id", targetId)
-        .select();
-    } else {
-      response = await supabase
-        .from("fm_big6_players")
-        .insert([extendedPayload])
-        .select();
+  if (supportsExtendedPlayerColumns) {
+    try {
+      if (targetId) {
+        response = await supabase
+          .from("fm_big6_players")
+          .update(extendedPayload)
+          .eq("id", targetId)
+          .select();
+      } else {
+        response = await supabase
+          .from("fm_big6_players")
+          .insert([extendedPayload])
+          .select();
+      }
+    } catch (e) {
+      // En cas d'erreur réseau ou autre
     }
-  } catch (e) {
-    // En cas d'erreur réseau ou autre
   }
 
-  // Repli automatique si les colonnes dédiées ne sont pas encore créées en base (code PGRST204)
-  if (!response || response.error) {
+  // Repli uniquement si les colonnes dédiées n'existent pas en base (PGRST204)
+  const isMissingColumnError = !response || (
+    response.error && (
+      response.error.code === 'PGRST204' ||
+      /column|schema cache/i.test(response.error.message || '')
+    )
+  );
+
+  if (isMissingColumnError) {
+    if (response?.error) {
+      supportsExtendedPlayerColumns = false;
+    }
     if (targetId) {
       response = await supabase
         .from("fm_big6_players")

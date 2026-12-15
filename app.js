@@ -22,8 +22,9 @@ import {
   castVote,
   deleteCandidateVote,
   cancelVote,
-  resetPollVotes
-} from './supabaseClient.js?v=20261215_1';
+  resetPollVotes,
+  isAdminUser
+} from './supabaseClient.js?v=20261216_1';
 
 import {
   simulateRealProgression,
@@ -32,9 +33,9 @@ import {
   getGeneralRealRanking,
   getGeneralRawRanking,
   getOrdreAscensionWithElus
-} from './rankingEngine.js?v=20261215_1';
+} from './rankingEngine.js?v=20261216_1';
 
-import { initDiscordActivity } from './discordActivity.js?v=20261215_1';
+import { initDiscordActivity } from './discordActivity.js?v=20261216_1';
 
 // =============================================================================
 // ÉTAT DE L'APPLICATION
@@ -93,7 +94,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Vérifier la session admin existante
   try {
     const session = await getAdminSession();
-    if (session && session.user && session.user.email === 'admin@admin.fr') {
+    if (session && isAdminUser(session.user)) {
       setAdminState(true, session);
     } else {
       setAdminState(false, null);
@@ -105,7 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Écouteur auth Supabase
   onAuthStateChange((event, session) => {
-    const isUserAdmin = Boolean(session && session.user && session.user.email === 'admin@admin.fr');
+    const isUserAdmin = Boolean(session && isAdminUser(session.user));
     setAdminState(isUserAdmin, session);
   });
 
@@ -374,20 +375,42 @@ function initFormControls() {
 
 /**
  * Configure la synchronisation bidirectionnelle entre input number et range slider
+ * avec bornage automatique sur saisie clavier
  */
 function setupSyncRangeAndNumber(numberId, rangeId) {
   const num = document.getElementById(numberId);
   const range = document.getElementById(rangeId);
   if (!num || !range) return;
 
-  num.addEventListener('input', () => {
-    let val = parseInt(num.value, 10);
-    if (isNaN(val)) val = 0;
+  const clampValue = (rawVal) => {
     const max = parseInt(num.max, 10);
-    const min = parseInt(num.min, 10);
-    if (val > max) val = max;
-    if (val < min) val = min;
-    range.value = val;
+    const min = parseInt(num.min, 10) || 0;
+    let val = parseInt(rawVal, 10);
+    if (isNaN(val)) return min;
+    if (!isNaN(max) && val > max) return max;
+    if (val < min) return min;
+    return val;
+  };
+
+  num.addEventListener('input', () => {
+    if (num.value.trim() === '') {
+      range.value = num.min || '0';
+      return;
+    }
+    const max = parseInt(num.max, 10);
+    const min = parseInt(num.min, 10) || 0;
+    const raw = parseInt(num.value, 10);
+    const clamped = clampValue(num.value);
+    if (!isNaN(raw) && ((!isNaN(max) && raw > max) || raw < min)) {
+      num.value = String(clamped);
+    }
+    range.value = String(clamped);
+  });
+
+  num.addEventListener('change', () => {
+    const clamped = clampValue(num.value);
+    num.value = String(clamped);
+    range.value = String(clamped);
   });
 
   range.addEventListener('input', () => {
@@ -588,9 +611,18 @@ async function checkExistingPseudo() {
     } else {
       state.editingPlayerId = null;
       setConnectedPlayer(pseudo);
+      const compactPseudo = pseudo.replace(/\s+/g, '').toLowerCase();
+      const closeMatch = (state.players || []).find(
+        p => p.pseudo && p.pseudo.replace(/\s+/g, '').toLowerCase() === compactPseudo
+      );
       if (statusMsg) {
-        statusMsg.className = 'p-3 rounded-xl text-xs flex items-center gap-2 bg-indigo-500/10 border border-indigo-500/30 text-indigo-300';
-        statusMsg.innerHTML = `<i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i> <span>Nouveau joueur ! Vos données seront créées à la fin.</span>`;
+        if (closeMatch) {
+          statusMsg.className = 'p-3 rounded-xl text-xs flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-300';
+          statusMsg.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i> <span>Nouveau profil, mais un pseudo très proche (<strong>${escapeHtml(closeMatch.pseudo)}</strong>) existe déjà. Vérifiez les espaces pour éviter un doublon.</span>`;
+        } else {
+          statusMsg.className = 'p-3 rounded-xl text-xs flex items-center gap-2 bg-indigo-500/10 border border-indigo-500/30 text-indigo-300';
+          statusMsg.innerHTML = `<i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i> <span>Nouveau joueur ! Vos données seront créées à la fin.</span>`;
+        }
         statusMsg.classList.remove('hidden');
         initLucide();
       }
@@ -698,7 +730,19 @@ async function handleSubmitInscription() {
   if (document.getElementById('cb-want-eggs')?.checked) selectedSlots.push('asc_eggs');
   if (document.getElementById('cb-want-mount')?.checked) selectedSlots.push('asc_mount');
 
-  const clanVials = Number(document.getElementById('input-clan-vials')?.value) || 0;
+  const getClampedFieldValue = (id) => {
+    const el = document.getElementById(id);
+    if (!el) return 0;
+    const min = el.min !== '' ? parseInt(el.min, 10) : 0;
+    const max = el.max !== '' ? parseInt(el.max, 10) : Number.MAX_SAFE_INTEGER;
+    let val = parseInt(el.value, 10);
+    if (isNaN(val)) val = min;
+    val = Math.max(min, Math.min(max, val));
+    el.value = String(val);
+    return val;
+  };
+
+  const clanVials = getClampedFieldValue('input-clan-vials');
   if (clanVials > 0) selectedSlots.push(`fioles:${clanVials}`);
 
   const isEditingAsAdmin = Boolean(state.isAdmin && state.editingPlayerId);
@@ -712,27 +756,27 @@ async function handleSubmitInscription() {
     clan_vials: clanVials,
 
     pseudo,
-    skills_tickets: document.getElementById('input-skills-tickets').value,
-    skills_ascension: document.getElementById('input-skills-ascension').value,
-    skills_ascension_level: document.getElementById('input-skills-ascension-level').value,
-    skills_tech_level: document.getElementById('input-skills-tech-level').value,
+    skills_tickets: getClampedFieldValue('input-skills-tickets'),
+    skills_ascension: getClampedFieldValue('input-skills-ascension'),
+    skills_ascension_level: getClampedFieldValue('input-skills-ascension-level'),
+    skills_tech_level: getClampedFieldValue('input-skills-tech-level'),
 
-    eggs_count: document.getElementById('input-eggs-count').value,
-    eggs_ascension: document.getElementById('input-eggs-ascension').value,
-    eggs_ascension_level: document.getElementById('input-eggs-ascension-level').value,
-    eggs_tech_level: document.getElementById('input-eggs-tech-level').value,
-    eggs_fusions: document.getElementById('input-eggs-fusions')?.value || 0,
+    eggs_count: getClampedFieldValue('input-eggs-count'),
+    eggs_ascension: getClampedFieldValue('input-eggs-ascension'),
+    eggs_ascension_level: getClampedFieldValue('input-eggs-ascension-level'),
+    eggs_tech_level: getClampedFieldValue('input-eggs-tech-level'),
+    eggs_fusions: getClampedFieldValue('input-eggs-fusions'),
 
-    mount_keys: document.getElementById('input-mount-keys').value,
-    mount_ascension: document.getElementById('input-mount-ascension').value,
-    mount_ascension_level: document.getElementById('input-mount-ascension-level').value,
-    mount_tech_level: document.getElementById('input-mount-tech-level').value,
-    mount_fusions: document.getElementById('input-mount-fusions')?.value || 0,
+    mount_keys: getClampedFieldValue('input-mount-keys'),
+    mount_ascension: getClampedFieldValue('input-mount-ascension'),
+    mount_ascension_level: getClampedFieldValue('input-mount-ascension-level'),
+    mount_tech_level: getClampedFieldValue('input-mount-tech-level'),
+    mount_fusions: getClampedFieldValue('input-mount-fusions'),
 
-    forge_hammers: document.getElementById('input-forge-hammers').value,
-    forge_ascension: document.getElementById('input-forge-ascension').value,
-    forge_ascension_level: document.getElementById('input-forge-ascension-level').value,
-    forge_tech_level: document.getElementById('input-forge-tech-level')?.value || 0
+    forge_hammers: getClampedFieldValue('input-forge-hammers'),
+    forge_ascension: getClampedFieldValue('input-forge-ascension'),
+    forge_ascension_level: getClampedFieldValue('input-forge-ascension-level'),
+    forge_tech_level: getClampedFieldValue('input-forge-tech-level')
   };
 
   try {
@@ -1832,7 +1876,7 @@ function openAscensionConfirmModal(playerId, category) {
     currentLvl = Number(player.eggs_ascension_level) || 0;
     techLevel = Number(player.eggs_tech_level) || 0;
     currentRes = Number(player.eggs_count) || 0;
-    catLabel = "Œufs d'Épée";
+    catLabel = "Œufs de Compagnon";
   } else if (category === 'mount') {
     currentAsc = Number(player.mount_ascension) || 0;
     currentLvl = Number(player.mount_ascension_level) || 0;
@@ -2037,6 +2081,61 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+/**
+ * Modale de confirmation asynchrone (compatible Discord Activity, remplace window.confirm)
+ */
+function showConfirmModal({ title = 'Confirmation', message = '', confirmLabel = 'Confirmer', variant = 'danger' } = {}) {
+  const modal = document.getElementById('generic-confirm-modal');
+  const titleEl = document.getElementById('generic-confirm-title');
+  const msgEl = document.getElementById('generic-confirm-message');
+  const iconWrap = document.getElementById('generic-confirm-icon-wrap');
+  const cancelBtn = document.getElementById('btn-generic-confirm-cancel');
+  const okBtn = document.getElementById('btn-generic-confirm-ok');
+
+  if (!modal || !okBtn || !cancelBtn) {
+    return Promise.resolve(false);
+  }
+
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = message;
+  okBtn.textContent = confirmLabel;
+
+  if (variant === 'warning') {
+    if (iconWrap) iconWrap.className = 'w-12 h-12 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-400 mx-auto flex items-center justify-center';
+    okBtn.className = 'flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md shadow-amber-500/20 transition';
+  } else {
+    if (iconWrap) iconWrap.className = 'w-12 h-12 rounded-full bg-red-500/20 border border-red-500/40 text-red-400 mx-auto flex items-center justify-center';
+    okBtn.className = 'flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-md shadow-red-600/30 transition';
+  }
+
+  modal.classList.remove('hidden');
+  initLucide();
+
+  return new Promise((resolve) => {
+    const cleanup = (result) => {
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onConfirm);
+      cancelBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKeydown);
+      resolve(result);
+    };
+    const onConfirm = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(false);
+    };
+    const onKeydown = (e) => {
+      if (e.key === 'Escape') cleanup(false);
+    };
+
+    okBtn.addEventListener('click', onConfirm);
+    cancelBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKeydown);
+  });
+}
+
 // =============================================================================
 // MODULE SONDAGES & VOTES DE POPULARITÉ
 // =============================================================================
@@ -2115,12 +2214,6 @@ function updatePlayerBadge() {
       voterAvatar.className = 'w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 shrink-0';
     }
   }
-}
-
-function openPlayerModal() {
-  switchTab('inscription');
-  goToStep(0);
-  document.getElementById('input-pseudo')?.focus();
 }
 
 /**
@@ -2571,25 +2664,27 @@ function renderCurrentPollDetail() {
   } else {
     // Votant connecté et sondage ouvert
     // Liste des candidats ordonnée par Classement Réel FAS
-    let candidatesList = [...realRankedPlayers];
-    if (state.candidateSearchQuery) {
-      candidatesList = candidatesList.filter(p => p.pseudo.toLowerCase().includes(state.candidateSearchQuery));
-    }
+    const searchFilter = (state.candidateSearchQuery || '').trim().toLowerCase();
+    let visibleCandidatesCount = 0;
 
-    const candidateCardsHtml = candidatesList.map(c => {
-      const isSelf = Boolean(state.connectedPseudo && state.connectedPseudo.toLowerCase() === c.pseudo.toLowerCase());
+    const candidateCardsHtml = realRankedPlayers.map(c => {
+      const pseudoLower = c.pseudo.toLowerCase();
+      const matchesSearch = !searchFilter || pseudoLower.includes(searchFilter);
+      if (matchesSearch) visibleCandidatesCount++;
+
+      const isSelf = Boolean(state.connectedPseudo && state.connectedPseudo.toLowerCase() === pseudoLower);
       const isSelfForbidden = isSelf && !poll.allow_self_vote;
-      const userVoteForC = userVotedCandidatesMap.get(c.pseudo.toLowerCase());
+      const userVoteForC = userVotedCandidatesMap.get(pseudoLower);
       const isVoted = Boolean(userVoteForC);
       const isVotedDirigeant = userVoteForC && userVoteForC.vote_role === 'Dirigeant';
-      const isVotedR5 = userVoteForC && userVoteForC.vote_role === 'R5';
 
       let cardClasses = 'candidate-card';
       if (isSelfForbidden) cardClasses += ' candidate-disabled';
       if (isVoted) cardClasses += isVotedDirigeant ? ' voted voted-dirigeant' : ' voted voted-r5';
+      if (!matchesSearch) cardClasses += ' hidden';
 
       return `
-        <div class="${cardClasses}" data-candidate-id="${c.id}" data-candidate-pseudo="${escapeHtml(c.pseudo)}" data-candidate-rank="${c.rank}">
+        <div class="${cardClasses}" data-candidate-id="${c.id}" data-candidate-pseudo="${escapeHtml(c.pseudo)}" data-search-pseudo="${escapeHtml(pseudoLower)}" data-candidate-rank="${c.rank}">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div class="flex items-center gap-2.5 min-w-0">
               <div class="w-8 h-8 rounded-xl ${isVoted ? 'bg-emerald-500/25 border border-emerald-500/50 text-emerald-300' : 'bg-slate-800 border border-slate-700 text-slate-200'} font-black flex items-center justify-center text-xs shrink-0">
@@ -2701,12 +2796,11 @@ function renderCurrentPollDetail() {
         </div>
 
         <!-- Grille des candidats défilable pré-triée par Classement Réel -->
-        <div class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-          ${candidatesList.length === 0 ? `
-            <div class="p-6 text-center text-slate-500 text-xs">
-              Aucun joueur ne correspond à votre recherche.
-            </div>
-          ` : candidateCardsHtml}
+        <div id="candidates-list-wrapper" class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+          ${candidateCardsHtml}
+          <div id="candidates-empty-search" class="${visibleCandidatesCount === 0 ? '' : 'hidden '}p-6 text-center text-slate-500 text-xs">
+            Aucun joueur ne correspond à votre recherche.
+          </div>
         </div>
       </div>
     `;
@@ -2849,7 +2943,7 @@ function renderCurrentPollDetail() {
                     </span>
                     <div class="min-w-0">
                       <span class="font-bold text-xs text-white truncate block">${escapeHtml(r5.candidatePseudo)}</span>
-                      <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">#${r5.realRank} Réel</span>
+                      <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">#${r5.realRank} Réel</span>
                     </div>
                   </div>
                   <span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/30 shrink-0">
@@ -2982,7 +3076,12 @@ function attachPollEventListeners(poll) {
 
   // Clic sur "Tout annuler" mes votes
   document.getElementById('btn-cancel-my-all-votes')?.addEventListener('click', async () => {
-    if (confirm("Confirmez-vous l'annulation de TOUS vos votes pour ce sondage ?")) {
+    const confirmed = await showConfirmModal({
+      title: 'Annuler tous vos votes ?',
+      message: "Confirmez-vous l'annulation de TOUS vos votes pour ce sondage ?",
+      confirmLabel: 'Tout annuler'
+    });
+    if (confirmed) {
       await executeCancelAllVotes();
     }
   });
@@ -3009,17 +3108,21 @@ function attachPollEventListeners(poll) {
     });
   });
 
-  // Recherche de candidat
+  // Recherche de candidat en place (sans re-rendre tout le sondage ni recalculer les rangs)
   const searchInput = document.getElementById('candidate-search-input');
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
-      state.candidateSearchQuery = e.target.value.trim().toLowerCase();
-      renderCurrentPollDetail();
-      const updatedInput = document.getElementById('candidate-search-input');
-      if (updatedInput) {
-        updatedInput.focus();
-        updatedInput.setSelectionRange(updatedInput.value.length, updatedInput.value.length);
-      }
+      const q = e.target.value.trim().toLowerCase();
+      state.candidateSearchQuery = q;
+      const cards = document.querySelectorAll('#candidates-list-wrapper .candidate-card');
+      let visibleCount = 0;
+      cards.forEach(card => {
+        const match = !q || (card.dataset.searchPseudo || '').includes(q);
+        card.classList.toggle('hidden', !match);
+        if (match) visibleCount++;
+      });
+      const emptyEl = document.getElementById('candidates-empty-search');
+      if (emptyEl) emptyEl.classList.toggle('hidden', visibleCount > 0);
     });
   }
 
@@ -3255,7 +3358,12 @@ async function handleDeletePoll(pollId) {
   const poll = state.polls.find(p => p.id === pollId);
   if (!poll) return;
 
-  if (!confirm(`Supprimer définitivement le sondage "${poll.title}" et tous ses votes associés ?`)) {
+  const confirmed = await showConfirmModal({
+    title: 'Supprimer ce sondage ?',
+    message: `Supprimer définitivement le sondage "${poll.title}" et tous ses votes associés ?`,
+    confirmLabel: 'Supprimer'
+  });
+  if (!confirmed) {
     return;
   }
 
@@ -3278,7 +3386,13 @@ async function handleResetPollVotes(pollId) {
   const poll = state.polls.find(p => p.id === pollId);
   if (!poll) return;
 
-  if (!confirm(`Réinitialiser tous les votes du sondage "${poll.title}" à 0 ?`)) {
+  const confirmed = await showConfirmModal({
+    title: 'Réinitialiser les votes ?',
+    message: `Réinitialiser tous les votes du sondage "${poll.title}" à 0 ?`,
+    confirmLabel: 'Réinitialiser',
+    variant: 'warning'
+  });
+  if (!confirmed) {
     return;
   }
 
@@ -3830,7 +3944,12 @@ function renderPollVotersModalContent() {
       e.stopPropagation();
       const voter = btn.dataset.voter;
       const candidate = btn.dataset.candidate;
-      if (confirm(`Supprimer le vote de "${voter}" pour "${candidate}" ?`)) {
+      const confirmed = await showConfirmModal({
+        title: 'Supprimer ce vote ?',
+        message: `Supprimer le vote de "${voter}" pour "${candidate}" ?`,
+        confirmLabel: 'Supprimer'
+      });
+      if (confirmed) {
         try {
           await deleteCandidateVote(poll.id, voter, candidate);
           showToast(`Vote de "${voter}" pour "${candidate}" supprimé`, "info");
@@ -3849,7 +3968,12 @@ function renderPollVotersModalContent() {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const voter = btn.dataset.voter;
-      if (confirm(`Supprimer TOUS les votes émis par "${voter}" ? Cette action est irréversible.`)) {
+      const confirmed = await showConfirmModal({
+        title: 'Supprimer tous les votes ?',
+        message: `Supprimer TOUS les votes émis par "${voter}" ? Cette action est irréversible.`,
+        confirmLabel: 'Tout supprimer'
+      });
+      if (confirmed) {
         try {
           await cancelVote(poll.id, voter);
           showToast(`Tous les votes de "${voter}" ont été supprimés`, "info");
