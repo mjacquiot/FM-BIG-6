@@ -1194,6 +1194,44 @@ function renderSlotBadgesHtml(slots) {
 }
 
 /**
+ * Génère le badge de dernière mise à jour du profil (updated_at / created_at)
+ */
+function renderLastUpdatedBadge(player) {
+  const rawDate = player?.updated_at || player?.created_at;
+  if (!rawDate) return '';
+  const date = new Date(rawDate);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const diffMs = Math.max(0, Date.now() - date.getTime());
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  const shortDate = date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+  const fullDate = date.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  let label = `MàJ ${shortDate}`;
+  if (diffDays === 1) label = `MàJ ${shortDate} (1j)`;
+  else if (diffDays > 1) label = `MàJ ${shortDate} (${diffDays}j)`;
+
+  let colorClass = 'bg-slate-800/80 text-slate-400 border-slate-700/60';
+  if (diffDays > 7) {
+    colorClass = 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+  } else if (diffDays >= 4) {
+    colorClass = 'bg-amber-500/10 text-amber-300/90 border-amber-500/30';
+  }
+
+  return `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold border inline-flex items-center gap-1 ${colorClass}" title="Dernière mise à jour du profil le ${escapeHtml(fullDate)}">
+    <i data-lucide="clock" class="w-3 h-3 shrink-0"></i>
+    <span>${label}</span>
+  </span>`;
+}
+
+/**
  * Rendu d'une carte d'Élu de l'Ascension (ayant coché le souhait d'ascension)
  */
 function renderEluCard(elu, category) {
@@ -1280,7 +1318,10 @@ function renderEluCard(elu, category) {
 
         <div class="pt-2">
           <h4 class="font-black text-base text-white truncate">${escapeHtml(elu.pseudo)}</h4>
-          <span class="text-[10px] text-amber-400/90 font-semibold block">Souhaite faire son ascension</span>
+          <div class="flex items-center justify-between gap-1.5 flex-wrap mt-0.5">
+            <span class="text-[10px] text-amber-400/90 font-semibold">Souhaite faire son ascension</span>
+            ${renderLastUpdatedBadge(elu)}
+          </div>
         </div>
 
         <div class="mt-2 space-y-1.5 text-xs text-slate-300">
@@ -1583,6 +1624,8 @@ function renderPlayerRow(player) {
   const adminRowClass = state.isAdmin ? 'admin-editable-row' : '';
   const adminRowTitle = state.isAdmin ? 'title="Cliquer pour modifier ce profil (Admin)"' : '';
 
+  const lastUpdatedBadge = state.rankingView === 'ordre' ? renderLastUpdatedBadge(player) : '';
+
   return `
     <div class="p-3 md:p-4 transition flex items-center justify-between gap-3 ${rowHighlightClass} ${adminRowClass}" data-player-id="${player.id}" ${adminRowTitle}>
       <div class="flex items-center gap-3 min-w-0">
@@ -1595,6 +1638,7 @@ function renderPlayerRow(player) {
             ${statusBadgeHtml}
             ${slotBadgesHtml}
             ${clanVialsBadge}
+            ${lastUpdatedBadge}
             ${(state.rankingView === 'general-real' || state.rankingView === 'general-raw') ? `
               <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-extrabold border border-indigo-500/30">
                 Score: ${player.totalScore}
